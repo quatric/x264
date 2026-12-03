@@ -208,7 +208,7 @@ static void slice_header_init( x264_t *h, x264_slice_header_t *sh,
      * field and the decoder's setup_qtables() accept.  Encoder reconstruction
      * derives qx/qy from the same mobi_qp(), so the two cannot drift apart. */
     sh->i_qp = param->i_mobiclip ? x264_clip3(i_qp, 12, 63) : SPEC_QP(i_qp);
-	sh->i_qp_delta = sh->i_qp - pps->i_pic_init_qp;
+    sh->i_qp_delta = sh->i_qp - pps->i_pic_init_qp;
     sh->b_sp_for_swidth = 0;
     sh->i_qs_delta = 0;
 
@@ -3018,7 +3018,7 @@ static intptr_t slice_write( x264_t *h )
     if( x264_mobi_env.b_qpdbg )
         fprintf(stderr, "SHQP pre_write: sh->i_qp=%d mb_qp=%d mobi=%d\n",
             h->sh.i_qp, h->mb.i_qp, h->param.i_mobiclip);
-	h->sh.i_qp_delta = h->sh.i_qp - h->pps->i_pic_init_qp;
+    h->sh.i_qp_delta = h->sh.i_qp - h->pps->i_pic_init_qp;
 
     slice_header_write( h, &h->out.bs, &h->sh, h->i_nal_ref_idc );
     if( h->param.b_cabac )

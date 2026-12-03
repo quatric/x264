@@ -968,9 +968,9 @@ static ALWAYS_INLINE void macroblock_encode_internal( x264_t *h, int plane_count
     for( int p = 0; p < plane_count; p++ )
         h->mb.cache.non_zero_count[x264_scan8[LUMA_DC+p]] = 0;
 
-    /*if( h->mb.i_type == I_PCM )
+    if( !h->param.i_mobiclip && h->mb.i_type == I_PCM )
     {
-        /* if PCM is chosen, we need to store reconstructed frame data /
+        /* if PCM is chosen, we need to store reconstructed frame data */
         for( int p = 0; p < plane_count; p++ )
             h->mc.copy[PIXEL_16x16]( h->mb.pic.p_fdec[p], FDEC_STRIDE, h->mb.pic.p_fenc[p], FENC_STRIDE, 16 );
         if( chroma )
@@ -980,9 +980,9 @@ static ALWAYS_INLINE void macroblock_encode_internal( x264_t *h, int plane_count
             h->mc.copy[PIXEL_8x8]  ( h->mb.pic.p_fdec[2], FDEC_STRIDE, h->mb.pic.p_fenc[2], FENC_STRIDE, height );
         }
         return;
-    }*/
+    }
 
-    if(TRUE)//!h->mb.b_allow_skip )
+    if( h->param.i_mobiclip || !h->mb.b_allow_skip )
     {
         b_force_no_skip = 1;
         if( IS_SKIP(h->mb.i_type) )

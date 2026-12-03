@@ -373,17 +373,11 @@ REALIGN_STACK int main( int argc, char **argv )
 #else
     sentry_options_set_release( sentry_opts, "x264@0.165.x" );
 #endif
-    sentry_options_set_debug( sentry_opts, 1 );
     if( access( "/opt/homebrew/bin/crashpad_handler", X_OK ) == 0 )
         sentry_options_set_handler_path( sentry_opts, "/opt/homebrew/bin/crashpad_handler" );
     else if( access( "/usr/local/bin/crashpad_handler", X_OK ) == 0 )
         sentry_options_set_handler_path( sentry_opts, "/usr/local/bin/crashpad_handler" );
     sentry_init( sentry_opts );
-    sentry_capture_event( sentry_value_new_message_event(
-        SENTRY_LEVEL_INFO,
-        "custom",
-        "It works!"
-    ) );
 #endif
 
     if( argc == 4 && !strcmp( argv[1], "--autocomplete" ) )
