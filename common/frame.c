@@ -94,8 +94,11 @@ static x264_frame_t *frame_new( x264_t *h, int b_fdec )
         {
             frame->i_width[i] = i_width >> (i && (i_csp == X264_CSP_NV12 || h->param.i_mobiclip));
             frame->i_lines[i] = i_lines >> (i && (i_csp == X264_CSP_NV12 || h->param.i_mobiclip));
+            /* Mobiclip's planar chroma planes are half the luma width, but they
+             * need the same left and right borders as luma, which half of the
+             * luma stride (padded once for luma) does not leave room for. */
             frame->i_stride[i] = h->param.i_mobiclip && i
-                ? (i_stride >> 1)
+                ? align_stride( (i_width >> 1) + PADH2, align, disalign )
                 : i_stride;
         }
     }

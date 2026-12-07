@@ -798,7 +798,7 @@ static ALWAYS_INLINE int x264_predictor_roundclip( int16_t (*dst)[2], int16_t (*
 static ALWAYS_INLINE int x264_predictor_clip( int16_t (*dst)[2], int16_t (*mvc)[2], int i_mvc, int16_t mv_limit[2][2], uint32_t pmv )
 {
     int cnt = 0;
-    int qpel_limit[4] = {mv_limit[0][0] << 2, mv_limit[0][1] << 2, mv_limit[1][0] << 2, mv_limit[1][1] << 2};
+    int qpel_limit[4] = {mv_limit[0][0] * 4, mv_limit[0][1] * 4, mv_limit[1][0] * 4, mv_limit[1][1] * 4};
     for( int i = 0; i < i_mvc; i++ )
     {
         uint32_t mv = M32( mvc[i] );
