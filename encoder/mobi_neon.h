@@ -12,9 +12,23 @@
 #ifndef X264_ENCODER_MOBI_NEON_H
 #define X264_ENCODER_MOBI_NEON_H
 
+/* MOBI_SIMD says the kernels below and their callers are vectorised: NEON on
+ * AArch64, or on x86-64 SSE2 stand-ins for the same intrinsics (mobi_sse.h).
+ * MOBI_FORCE_SCALAR turns that off, for comparing against the plain C. */
 #if ARCH_AARCH64 && HAVE_NEON
 #include <arm_neon.h>
 #define MOBI_NEON 1
+#define MOBI_SIMD 1
+#elif ARCH_X86_64 && defined(__SSE2__) && defined(__GNUC__) && !defined(MOBI_FORCE_SCALAR)
+#include "mobi_sse.h"
+#define MOBI_NEON 0
+#define MOBI_SIMD 1
+#else
+#define MOBI_NEON 0
+#define MOBI_SIMD 0
+#endif
+
+#if MOBI_NEON
 
 /* Every helper here keeps the arithmetic of the scalar code it stands in for:
  * 16-bit lanes where that code stores into int16_t (same wrap-around), 32-bit
@@ -66,6 +80,31 @@ static ALWAYS_INLINE void mobi_transpose8_neon( int16x8_t r[8] )
     r[7] = vreinterpretq_s16_s64( vtrn2q_s64( b3, b7 ) );
 }
 
+/* sign(c) * ((|c| * mf + offset) >> shift) in 32 bits */
+static ALWAYS_INLINE int32x4_t mobi_quant_neon( int16x4_t c, uint16x4_t mf, int32x4_t offset, int32x4_t neg_shift )
+{
+    const int32x4_t c32  = vmovl_s16( c );
+    const int32x4_t sign = vshrq_n_s32( c32, 31 );
+    const int32x4_t v    = vshlq_s32( vmlaq_s32( offset, vabsq_s32( c32 ), vreinterpretq_s32_u32( vmovl_u16( mf ) ) ), neg_shift );
+    return vsubq_s32( veorq_s32( v, sign ), sign );
+}
+
+static ALWAYS_INLINE int16x8_t mobi_quant8_neon( int16x8_t c, uint16x8_t mf, int32x4_t offset, int32x4_t neg_shift )
+{
+    return vcombine_s16( vmovn_s32( mobi_quant_neon( vget_low_s16( c ),  vget_low_u16( mf ),  offset, neg_shift ) ),
+                         vmovn_s32( mobi_quant_neon( vget_high_s16( c ), vget_high_u16( mf ), offset, neg_shift ) ) );
+}
+
+/* One nibble per byte of m, in memory order: 0xf where the byte is non-zero. */
+static ALWAYS_INLINE uint64_t mobi_nibble_mask_neon( uint8x16_t m )
+{
+    return vget_lane_u64( vreinterpret_u64_u8( vshrn_n_u16( vreinterpretq_u16_u8( vtstq_u8( m, m ) ), 4 ) ), 0 );
+}
+
+#endif /* MOBI_NEON */
+
+#if MOBI_SIMD
+
 /* The forward 8-point transform in int16, one transform per lane. */
 static ALWAYS_INLINE void mobi_transform_8pt_neon( int16x8_t x[8] )
 {
@@ -100,29 +139,6 @@ static ALWAYS_INLINE void mobi_transform_4pt_neon( int16x4_t r[4] )
     r[3] = vsub_s16( d, vshl_n_s16( c, 1 ) );
 }
 
-/* sign(c) * ((|c| * mf + offset) >> shift) in 32 bits */
-static ALWAYS_INLINE int32x4_t mobi_quant_neon( int16x4_t c, uint16x4_t mf, int32x4_t offset, int32x4_t neg_shift )
-{
-    const int32x4_t c32  = vmovl_s16( c );
-    const int32x4_t sign = vshrq_n_s32( c32, 31 );
-    const int32x4_t v    = vshlq_s32( vmlaq_s32( offset, vabsq_s32( c32 ), vreinterpretq_s32_u32( vmovl_u16( mf ) ) ), neg_shift );
-    return vsubq_s32( veorq_s32( v, sign ), sign );
-}
-
-static ALWAYS_INLINE int16x8_t mobi_quant8_neon( int16x8_t c, uint16x8_t mf, int32x4_t offset, int32x4_t neg_shift )
-{
-    return vcombine_s16( vmovn_s32( mobi_quant_neon( vget_low_s16( c ),  vget_low_u16( mf ),  offset, neg_shift ) ),
-                         vmovn_s32( mobi_quant_neon( vget_high_s16( c ), vget_high_u16( mf ), offset, neg_shift ) ) );
-}
-
-/* One nibble per byte of m, in memory order: 0xf where the byte is non-zero. */
-static ALWAYS_INLINE uint64_t mobi_nibble_mask_neon( uint8x16_t m )
-{
-    return vget_lane_u64( vreinterpret_u64_u8( vshrn_n_u16( vreinterpretq_u16_u8( vtstq_u8( m, m ) ), 4 ) ), 0 );
-}
-
-#else
-#define MOBI_NEON 0
 #endif
 
 #endif

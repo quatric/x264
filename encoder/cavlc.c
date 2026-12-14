@@ -724,7 +724,7 @@ static int encode_dct(x264_t* h, dctcoef *l, int length, int table)
 	const int (*reftable)[64][2] = table == 1 ? vx2_table1_a_rev : vx2_table0_a_rev;
 	int lastnonzero = 0;
 	int nnz = 0;
-#if MOBI_NEON && !HIGH_BIT_DEPTH
+#if MOBI_SIMD && !HIGH_BIT_DEPTH
 	/* Where the non-zero coefficients are: one nibble each, 16 to a word. */
 	uint64_t nz[4];
 	const int words = length >> 4;
@@ -766,7 +766,7 @@ static int encode_dct(x264_t* h, dctcoef *l, int length, int table)
 		encode_dct_coef(s, r11A, r11B, reftable, l[0], 0, 1);
 	else
 	{
-#if MOBI_NEON && !HIGH_BIT_DEPTH
+#if MOBI_SIMD && !HIGH_BIT_DEPTH
 		int prev = -1;
 		for (int w = 0; w < words; w++)
 			for (uint64_t m = nz[w]; m;)

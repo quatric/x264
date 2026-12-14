@@ -170,7 +170,7 @@ static ALWAYS_INLINE void mobi_add8x8_idct8( pixel *p_dst, int *mat )
             p_dst[y*FDEC_STRIDE+x] = x264_clip_pixel( p_dst[y*FDEC_STRIDE+x] + (mat[y*8+x] >> 6) );
     }
 }
-#if MOBI_NEON && !HIGH_BIT_DEPTH
+#if MOBI_SIMD && !HIGH_BIT_DEPTH
 /* mobi_inverse4() across four vectors, one transform per lane */
 static ALWAYS_INLINE void mobi_inverse4_neon( int32x4_t r[4] )
 {
@@ -209,7 +209,7 @@ static ALWAYS_INLINE void mobi_idct8_neon( int32x4_t a[8] )
  * which accumulates as drift across P-frames. */
 static ALWAYS_INLINE void mobi_dequant_add8x8( pixel *p_dst, const dctcoef *dct, const mobi_quant_t *t )
 {
-#if MOBI_NEON && !HIGH_BIT_DEPTH
+#if MOBI_SIMD && !HIGH_BIT_DEPTH
     /* The scalar code transforms the rows, transposes, transforms the rows
      * again and adds.  Here a vector holds one column, so each pass runs
      * across the vectors and the transposes sit around the passes instead.
@@ -318,7 +318,7 @@ static ALWAYS_INLINE void mobi_transform_8pt( int16_t *p, int stride )
 
 static ALWAYS_INLINE void mobi_sub8x8_dct8( dctcoef dst[64], pixel *p_src, pixel *p_dst )
 {
-#if MOBI_NEON && !HIGH_BIT_DEPTH
+#if MOBI_SIMD && !HIGH_BIT_DEPTH
     /* One vector per row: the column pass runs across the vectors, and after a
      * transpose so does the row pass, which leaves the result in the
      * transposed layout the scalar code ends with. */
@@ -348,7 +348,7 @@ static ALWAYS_INLINE void mobi_sub8x8_dct8( dctcoef dst[64], pixel *p_src, pixel
 #endif
 }
 
-#if MOBI_NEON && !HIGH_BIT_DEPTH
+#if MOBI_SIMD && !HIGH_BIT_DEPTH
 /* Two rows of four pixels as eight 16-bit lanes. */
 static ALWAYS_INLINE int16x8_t mobi_load4x2_neon( const pixel *p, int stride )
 {
@@ -359,7 +359,7 @@ static ALWAYS_INLINE int16x8_t mobi_load4x2_neon( const pixel *p, int stride )
 
 static ALWAYS_INLINE void mobi_sub4x4_dct( dctcoef dst[16], pixel *p_src, pixel *p_dst )
 {
-#if MOBI_NEON && !HIGH_BIT_DEPTH
+#if MOBI_SIMD && !HIGH_BIT_DEPTH
     const int16x8_t r01 = vsubq_s16( mobi_load4x2_neon( p_src, FENC_STRIDE ), mobi_load4x2_neon( p_dst, FDEC_STRIDE ) );
     const int16x8_t r23 = vsubq_s16( mobi_load4x2_neon( p_src + 2*FENC_STRIDE, FENC_STRIDE ),
                                      mobi_load4x2_neon( p_dst + 2*FDEC_STRIDE, FDEC_STRIDE ) );
@@ -401,7 +401,7 @@ static ALWAYS_INLINE int mobi_quant_4x4( x264_t *h, dctcoef dct[16], int i_qp, i
 {
     const mobi_quant_t *t = &mobi_quant4[mobi_qp( h, i_qp )];
     (void)b_intra;
-#if MOBI_NEON && !HIGH_BIT_DEPTH
+#if MOBI_SIMD && !HIGH_BIT_DEPTH
     const int32x4_t f = vdupq_n_s32( t->fwd_offset ), neg_shift = vdupq_n_s32( -t->fwd_shift );
     const int16x8_t a = mobi_quant8_neon( vld1q_s16( dct ),     vld1q_u16( t->mf ),     f, neg_shift );
     const int16x8_t b = mobi_quant8_neon( vld1q_s16( dct + 8 ), vld1q_u16( t->mf + 8 ), f, neg_shift );
@@ -431,7 +431,7 @@ static ALWAYS_INLINE int mobi_quant_8x8( x264_t *h, dctcoef dct[64], int i_qp, i
 {
     const mobi_quant_t *t = &mobi_quant8[mobi_qp( h, i_qp )];
     (void)b_intra;
-#if MOBI_NEON && !HIGH_BIT_DEPTH
+#if MOBI_SIMD && !HIGH_BIT_DEPTH
     const int32x4_t f = vdupq_n_s32( t->fwd_offset ), neg_shift = vdupq_n_s32( -t->fwd_shift );
     int16x8_t any = vdupq_n_s16( 0 );
     for( int i = 0; i < 64; i += 8 )
@@ -962,7 +962,7 @@ static void mobi_predict_chroma_8x8( x264_t *h, int ch, int mode )
 }
 #endif
 
-#if MOBI_NEON && !HIGH_BIT_DEPTH
+#if MOBI_SIMD && !HIGH_BIT_DEPTH
 /* dst[i] = src[mobi_zigzag4x4[i]] for a block held in two vectors */
 static ALWAYS_INLINE void mobi_zigzag4x4_neon( dctcoef *dst, int16x8_t c0, int16x8_t c1 )
 {
@@ -1047,7 +1047,7 @@ static ALWAYS_INLINE void x264_mb_encode_i4x4( x264_t *h, int p, int idx, int i_
         return;
     }
 
-#if MOBI_NEON && !HIGH_BIT_DEPTH
+#if MOBI_SIMD && !HIGH_BIT_DEPTH
     /* Always write luma4x4 for luma, to clear stale analysis data. */
     if( p == 0 || nz )
         mobi_zigzag4x4_neon( h->dct.luma4x4[p*16+idx], vld1q_s16( dct4x4 ), vld1q_s16( dct4x4 + 8 ) );

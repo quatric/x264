@@ -399,7 +399,7 @@ void mobi_ratecost_init( void )
     }
 }
 
-#if MOBI_NEON
+#if MOBI_SIMD
 /* NEON forms of the two cost kernels above, for tightly packed blocks.  They
  * follow the reference step for step and keep its arithmetic: 16-bit lanes
  * wherever the reference stores into int16_t (so the wrap-around is the
@@ -627,7 +627,7 @@ int mobi_rescore_4x4( const uint8_t *src, const uint8_t *pred, int stride,
         mobi_build_quant_4x4( qp, local.mf, local.iq, &local.fwd_offset, &local.fwd_shift, &local.inv_shift );
         q = &local;
     }
-#if MOBI_NEON
+#if MOBI_SIMD
     if( stride == 4 && q != &local )
         return mobi_sad_rate_4x4_neon( src, pred, qp, lambda, is_keyframe, q );
 #endif
@@ -647,7 +647,7 @@ int mobi_rescore_8x8( const uint8_t *src, const uint8_t *pred, int stride,
         mobi_build_quant_8x8( qp, local.mf, local.iq, &local.fwd_offset, &local.fwd_shift, &local.inv_shift );
         q = &local;
     }
-#if MOBI_NEON
+#if MOBI_SIMD
     if( stride == 8 && q != &local && q->inv_shift >= 0 )
         return mobi_sad_rate_8x8_neon( src, pred, qp, lambda, is_keyframe, q );
 #endif

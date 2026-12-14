@@ -263,7 +263,7 @@ static ALWAYS_INLINE int mb_optimize_chroma_dc( x264_t *h, dctcoef *dct_dc, int 
  * MBs we must build the prediction with Mobiclip's filter so the residual the
  * encoder computes reconstructs identically in the decoder.  method bits:
  * bit0 = x half-pel, bit1 = y half-pel (matches predict_motion()). */
-#if MOBI_NEON
+#if MOBI_SIMD
 /* One row of mobi_interp_block(), 16 / 8 / 4 pixels at a time.  Every term is
  * a byte shifted right once, so the sums stay within a byte as they do in the
  * scalar form. */
@@ -304,7 +304,7 @@ MOBI_INTERP_D( mobi_interp4_neon, MOBI_LOAD4 )
 static ALWAYS_INLINE void mobi_interp_block( pixel *dst, int ds, pixel *src, int ss,
                                              int w, int hgt, int method )
 {
-#if MOBI_NEON
+#if MOBI_SIMD
     if( w == 16 )
     {
         for( int y = 0; y < hgt; y++, dst += ds, src += ss )
