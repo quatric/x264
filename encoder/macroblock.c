@@ -600,15 +600,15 @@ static ALWAYS_INLINE void mb_encode_chroma_internal( x264_t *h, int b_inter, int
             mobi_sub8x8_dct8( dct8x8, p_src, p_dst );
 
             nz = mobi_quant_8x8(h, dct8x8, i_qp, !b_inter);
+            /* Decoder-exact chroma dequant and inverse transform.  It may shrink
+             * the levels, so it runs before they are stored for the writer. */
+            if (nz)
+                nz = mobi_dequant_add8x8( p_dst, dct8x8, &mobi_quant8[mobi_qp( h, i_qp )] );
             if (nz)
             {
                 h->mb.i_cbp_chroma |= 1 << ch;
                 for (int i = 0; i < 64; i++)
                     h->dct.luma8x8[4 + 4 * ch][i] = dct8x8[mobi_zigzag8x8[i]];
-                /* Decoder-exact chroma dequant: level * (DQ[q%6][pos] << (q/6 - 2)),
-                 * into a 32-bit matrix (level*step overflows the int16 dct8x8
-                 * buffer), reconstructed with the decoder's inverse transform. */
-                mobi_dequant_add8x8( p_dst, dct8x8, &mobi_quant8[mobi_qp( h, i_qp )] );
                 h->mb.cache.non_zero_count[x264_scan8[16 + ch * 16]] = 1;
             }
             else

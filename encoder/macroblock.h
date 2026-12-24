@@ -150,9 +150,9 @@ static ALWAYS_INLINE void mobi_idct8_1d( int *arr )
     arr[0] = tmp[0] + x0; arr[1] = tmp[1] + x1; arr[2] = tmp[2] + x2; arr[3] = tmp[3] + x3;
     arr[4] = tmp[3] - x3; arr[5] = tmp[2] - x2; arr[6] = tmp[1] - x1; arr[7] = tmp[0] - x0;
 }
-/* mat[64] holds the dequantized coefficients in raster order; reconstruct and
- * add to p_dst (FDEC_STRIDE) exactly as the decoder's add_coefficients() does. */
-static ALWAYS_INLINE void mobi_add8x8_idct8( pixel *p_dst, int *mat )
+/* mat[64] holds the dequantized coefficients in raster order; turn it into the
+ * residual exactly as the decoder's add_coefficients() does. */
+static ALWAYS_INLINE void mobi_idct8x8( int *mat )
 {
     mat[0] += 32;
     for( int y = 0; y < 8; y++ )
@@ -167,7 +167,7 @@ static ALWAYS_INLINE void mobi_add8x8_idct8( pixel *p_dst, int *mat )
         }
         mobi_idct8_1d( &mat[y*8] );
         for( int x = 0; x < 8; x++ )
-            p_dst[y*FDEC_STRIDE+x] = x264_clip_pixel( p_dst[y*FDEC_STRIDE+x] + (mat[y*8+x] >> 6) );
+            mat[y*8+x] >>= 6;
     }
 }
 #if MOBI_SIMD && !HIGH_BIT_DEPTH
@@ -202,59 +202,111 @@ static ALWAYS_INLINE void mobi_idct8_neon( int32x4_t a[8] )
 }
 #endif
 
+/* Halve the AC levels, or the DC once no AC level is left. */
+static ALWAYS_INLINE void mobi_attenuate8x8( dctcoef *dct )
+{
+    int has_ac = 0;
+    for( int i = 1; i < 64; i++ )
+        has_ac |= !!dct[i];
+    if( has_ac )
+        for( int i = 1; i < 64; i++ )
+            dct[i] /= 2;
+    else
+        dct[0] /= 2;
+}
+
 /* Dequantize an 8x8 block of levels (raster order) with the decoder's rule,
  * level * (DQ[q%6][pos] << (q/6 - 2)), and add its inverse transform to p_dst.
  * The products go into 32 bits because level*step overflows int16, and the
  * transform is the decoder's own: x264's add8x8_idct8 normalises differently,
- * which accumulates as drift across P-frames. */
-static ALWAYS_INLINE void mobi_dequant_add8x8( pixel *p_dst, const dctcoef *dct, const mobi_quant_t *t )
+ * which accumulates as drift across P-frames.
+ *
+ * Official decoders clamp through a table that only covers -64..319, so as in
+ * the 4x4 path the levels are attenuated until prediction+residual stays inside
+ * it.  dct is updated in place: scan it after this call, not before.  Returns
+ * zero if no level is left to code. */
+static ALWAYS_INLINE int mobi_dequant_add8x8( pixel *p_dst, dctcoef *dct, const mobi_quant_t *t )
 {
 #if MOBI_SIMD && !HIGH_BIT_DEPTH
     /* The scalar code transforms the rows, transposes, transforms the rows
      * again and adds.  Here a vector holds one column, so each pass runs
      * across the vectors and the transposes sit around the passes instead.
-     * The residual is narrowed with saturation before the add: anything that
-     * saturates clips to 0 or 255 either way. */
-    int16x8_t l[8];
-    int32x4_t lo[8], hi[8];
-    for( int i = 0; i < 8; i++ )
-        l[i] = vld1q_s16( dct + 8*i );
-    mobi_transpose8_neon( l );
-    for( int i = 0; i < 8; i++ )
+     * The residual is narrowed with saturation before the add, which leaves
+     * the range test and the clip with the same outcome. */
+    int16x8_t s[8];
+    for( int pass = 0; ; pass++ )
     {
-        const int16x8_t dq = vld1q_s16( t->dq_t + 8*i );
-        lo[i] = vmull_s16( vget_low_s16( l[i] ), vget_low_s16( dq ) );
-        hi[i] = vmull_high_s16( l[i], dq );
+        int16x8_t l[8];
+        int32x4_t lo[8], hi[8];
+        for( int i = 0; i < 8; i++ )
+            l[i] = vld1q_s16( dct + 8*i );
+        mobi_transpose8_neon( l );
+        for( int i = 0; i < 8; i++ )
+        {
+            const int16x8_t dq = vld1q_s16( t->dq_t + 8*i );
+            lo[i] = vmull_s16( vget_low_s16( l[i] ), vget_low_s16( dq ) );
+            hi[i] = vmull_high_s16( l[i], dq );
+        }
+        lo[0] = vaddq_s32( lo[0], vsetq_lane_s32( 32, vdupq_n_s32( 0 ), 0 ) );
+        mobi_idct8_neon( lo );
+        mobi_idct8_neon( hi );
+        mobi_transpose4_s32_neon( lo );
+        mobi_transpose4_s32_neon( lo + 4 );
+        mobi_transpose4_s32_neon( hi );
+        mobi_transpose4_s32_neon( hi + 4 );
+        for( int i = 0; i < 4; i++ )
+        {
+            const int32x4_t tmp = lo[4+i];
+            lo[4+i] = hi[i];
+            hi[i] = tmp;
+        }
+        mobi_idct8_neon( lo );
+        mobi_idct8_neon( hi );
+        for( int i = 0; i < 8; i++ )
+            l[i] = vcombine_s16( vqmovn_s32( vshrq_n_s32( lo[i], 6 ) ), vqmovn_s32( vshrq_n_s32( hi[i], 6 ) ) );
+        mobi_transpose8_neon( l );
+        uint16x8_t oob;
+        for( int i = 0; i < 8; i++ )
+        {
+            const int16x8_t px = vreinterpretq_s16_u16( vmovl_u8( vld1_u8( p_dst + i*FDEC_STRIDE ) ) );
+            s[i] = vqaddq_s16( px, l[i] );
+            const uint16x8_t row = vorrq_u16( vcltq_s16( s[i], vdupq_n_s16( -64 ) ),
+                                              vcgtq_s16( s[i], vdupq_n_s16( 319 ) ) );
+            oob = i ? vorrq_u16( oob, row ) : row;
+        }
+        if( !vmaxvq_u16( oob ) || pass >= 16 )
+            break;
+        mobi_attenuate8x8( dct );
     }
-    lo[0] = vaddq_s32( lo[0], vsetq_lane_s32( 32, vdupq_n_s32( 0 ), 0 ) );
-    mobi_idct8_neon( lo );
-    mobi_idct8_neon( hi );
-    mobi_transpose4_s32_neon( lo );
-    mobi_transpose4_s32_neon( lo + 4 );
-    mobi_transpose4_s32_neon( hi );
-    mobi_transpose4_s32_neon( hi + 4 );
-    for( int i = 0; i < 4; i++ )
-    {
-        const int32x4_t tmp = lo[4+i];
-        lo[4+i] = hi[i];
-        hi[i] = tmp;
-    }
-    mobi_idct8_neon( lo );
-    mobi_idct8_neon( hi );
     for( int i = 0; i < 8; i++ )
-        l[i] = vcombine_s16( vqmovn_s32( vshrq_n_s32( lo[i], 6 ) ), vqmovn_s32( vshrq_n_s32( hi[i], 6 ) ) );
-    mobi_transpose8_neon( l );
-    for( int i = 0; i < 8; i++ )
-    {
-        const int16x8_t px = vreinterpretq_s16_u16( vmovl_u8( vld1_u8( p_dst + i*FDEC_STRIDE ) ) );
-        vst1_u8( p_dst + i*FDEC_STRIDE, vqmovun_s16( vqaddq_s16( px, l[i] ) ) );
-    }
+        vst1_u8( p_dst + i*FDEC_STRIDE, vqmovun_s16( s[i] ) );
 #else
     int mat[64];
+    for( int pass = 0; ; pass++ )
+    {
+        for( int i = 0; i < 64; i++ )
+            mat[i] = (int)dct[i] * t->dq[i];
+        mobi_idct8x8( mat );
+        int oob = 0;
+        for( int i = 0; i < 64; i++ )
+        {
+            const int v = p_dst[(i>>3)*FDEC_STRIDE + (i&7)] + mat[i];
+            oob |= v < -64 || v > 319;
+        }
+        if( !oob || pass >= 16 )
+            break;
+        mobi_attenuate8x8( dct );
+    }
     for( int i = 0; i < 64; i++ )
-        mat[i] = (int)dct[i] * t->dq[i];
-    mobi_add8x8_idct8( p_dst, mat );
+    {
+        pixel *px = &p_dst[(i>>3)*FDEC_STRIDE + (i&7)];
+        *px = x264_clip_pixel( *px + mat[i] );
+    }
 #endif
+    int nz = 0;
+    for( int i = 0; i < 64; i++ )
+        nz |= dct[i];
+    return !!nz;
 }
 
 /* Whether this macroblock's luma residual is coded 8x8.  The coefficient
@@ -1285,20 +1337,13 @@ static ALWAYS_INLINE void x264_mb_encode_i8x8( x264_t *h, int p, int idx, int i_
         h->dctf.sub8x8_dct8( dct8x8, p_src, p_dst );
 
     nz = x264_quant_8x8( h, dct8x8, i_qp, ctx_cat_plane[DCT_LUMA_8x8][p], 1, p, idx );
+    if( nz && h->param.i_mobiclip )
+        nz = mobi_dequant_add8x8( p_dst, dct8x8, &mobi_quant8[mobi_qp( h, i_qp )] );
     if( nz )
     {
         h->mb.i_cbp_luma |= 1<<idx;
         mobi_scan_8x8( h, h->dct.luma8x8[p*4+idx], dct8x8 );
-        if( h->param.i_mobiclip )
-        {
-            /* Decoder-exact 8x8 dequant: level * (DQ[q%6][pos] << (q/6 - 2)).
-             * Dequantize into a 32-bit matrix and reconstruct with the
-             * decoder's own inverse transform -- level*step overflows the
-             * int16 dct8x8 buffer, and x264's add8x8_idct8 normalises
-             * differently, which accumulates as drift across P-frames. */
-            mobi_dequant_add8x8( p_dst, dct8x8, &mobi_quant8[mobi_qp( h, i_qp )] );
-        }
-        else
+        if( !h->param.i_mobiclip )
         {
             h->quantf.dequant_8x8( dct8x8, h->dequant8_mf[CQM_8IY], i_qp );
             h->dctf.add8x8_idct8( p_dst, dct8x8 );
