@@ -204,10 +204,11 @@ static void slice_header_init( x264_t *h, x264_slice_header_t *sh,
     sh->i_cabac_init_idc = param->i_cabac_init_idc;
 
     /* Mobiclip: the header carries an H.264 QP, so x264's internal QP passes
-     * straight through; mobi_qp() applies the [12,63] range the 6-bit header
-     * field and the decoder's setup_qtables() accept.  Encoder reconstruction
-     * derives qx/qy from the same mobi_qp(), so the two cannot drift apart. */
-    sh->i_qp = param->i_mobiclip ? x264_clip3(i_qp, 12, 63) : SPEC_QP(i_qp);
+     * straight through; the decoder's setup_qtables() rejects anything below
+     * 12, and macroblocks are never quantized above QP_MAX_SPEC, so the header
+     * must not claim more than that either.  Encoder reconstruction derives
+     * qx/qy from the same mobi_qp(), so the two cannot drift apart. */
+    sh->i_qp = param->i_mobiclip ? x264_clip3(i_qp, 12, QP_MAX_SPEC) : SPEC_QP(i_qp);
     sh->i_qp_delta = sh->i_qp - pps->i_pic_init_qp;
     sh->b_sp_for_swidth = 0;
     sh->i_qs_delta = 0;
@@ -1351,15 +1352,13 @@ static int validate_parameters( x264_t *h, int b_open )
             h->param.rc.f_ip_factor = 1.0f;
             h->param.rc.f_pb_factor = 1.0f;
         }
-        /* The quantizer is written straight into the 6-bit header field and the
-         * decoder rejects anything below 12 (setup_qtables), so the usable
-         * range is exactly [12,63].  Bound rate control by it rather than
-         * letting mobi_qp() clamp behind RC's back -- RC would then model a
-         * quantizer the encoder never used.  (The old cap of 39 dated from the
-         * header carrying qp%6+12+6*QYX, where 39 mapped to 63.) */
-        h->param.rc.i_qp_max = x264_clip3(h->param.rc.i_qp_max, 12, 63);
+        /* The decoder rejects anything below 12 (setup_qtables) and
+         * macroblocks are never quantized above QP_MAX_SPEC.  Bound rate
+         * control by that range, or it models a quantizer the encoder never
+         * uses. */
+        h->param.rc.i_qp_max = x264_clip3(h->param.rc.i_qp_max, 12, QP_MAX_SPEC);
         h->param.rc.i_qp_min = x264_clip3(h->param.rc.i_qp_min, 12, h->param.rc.i_qp_max);
-        h->param.rc.f_rf_constant = x264_clip3f(h->param.rc.f_rf_constant, 12, 63);
+        h->param.rc.f_rf_constant = x264_clip3f(h->param.rc.f_rf_constant, 12, QP_MAX_SPEC);
     }
     /* Mobiclip's bitstream has no CABAC, so its slice writer is CAVLC-only;
      * force the flag off there so the PPS entropy_coding_mode_flag matches the
@@ -3010,11 +3009,9 @@ static intptr_t slice_write( x264_t *h )
     /* Set the QP equal to the first QP in the slice for more accurate CABAC initialization. */
     h->mb.i_mb_xy = h->sh.i_first_mb;
     h->sh.i_qp = x264_ratecontrol_mb_qp( h );
-    /* Mobiclip: bypass SPEC_QP clamping — the bitstream needs the raw x264
-     * QP so the decoder's dequant tables (shifted by +24) match the
-     * quantizer that produced the coefficients. */
-    if( !h->param.i_mobiclip )
-        h->sh.i_qp = SPEC_QP( h->sh.i_qp );
+    /* Mobiclip too: the decoder dequantizes with the header value, and the
+     * macroblocks cannot be quantized above QP_MAX_SPEC. */
+    h->sh.i_qp = SPEC_QP( h->sh.i_qp );
     if( x264_mobi_env.b_qpdbg )
         fprintf(stderr, "SHQP pre_write: sh->i_qp=%d mb_qp=%d mobi=%d\n",
             h->sh.i_qp, h->mb.i_qp, h->param.i_mobiclip);
