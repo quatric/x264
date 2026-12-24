@@ -1684,6 +1684,13 @@ int x264_ratecontrol_mb( x264_t *h, int bits )
     if( SLICE_MBAFF && !(y&1) )
         return 0;
 
+    /* Mobiclip codes one quantizer for the whole picture, so it cannot be
+     * steered from row to row: the reconstruction would use steps that no
+     * decoder sees, and the error would build up over the following pictures.
+     * The row predictors above still feed the per-picture VBV control. */
+    if( h->param.i_mobiclip )
+        return 0;
+
     /* FIXME: We don't currently support the case where there's a slice
      * boundary in between. */
     int can_reencode_row = h->sh.i_first_mb <= ((h->mb.i_mb_y - SLICE_MBAFF) * h->mb.i_mb_stride);
